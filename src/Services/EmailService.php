@@ -2,6 +2,12 @@
 
 namespace App\Services;
 
+use Brevo\Client\Api\TransactionalEmailsApi;
+use Brevo\Client\Configuration;
+use Brevo\Client\Model\SendSmtpEmail;
+use Brevo\Client\Model\SendSmtpEmailSender;
+use Brevo\Client\Model\SendSmtpEmailTo;
+use GuzzleHttp\Client as HttpClient;
 use Postal\Client;
 use Postal\Send\Message;
 
@@ -42,6 +48,22 @@ class EmailService
 
     private function send(string $to, string $subject, ?string $plainBody, string $htmlBody): bool
     {
+        $provider = strtolower(trim((string) ($this->config['provider'] ?? 'postal')));
+
+        if ($provider === 'brevo') {
+            return $this->sendWithBrevo($to, $subject, $plainBody, $htmlBody);
+        }
+
+        if ($provider === 'postal') {
+            return $this->sendWithPostal($to, $subject, $plainBody, $htmlBody);
+        }
+
+        error_log('MailProvider inconnu: ' . $provider . ' (attendu: postal ou brevo)');
+        return false;
+    }
+
+    private function sendWithPostal(string $to, string $subject, ?string $plainBody, string $htmlBody): bool
+    {
         $baseUrl = rtrim((string) ($this->config['postal_api_url'] ?? ''), '/');
         $apiKey = (string) ($this->config['postal_api_key'] ?? '');
 
@@ -66,6 +88,40 @@ class EmailService
             return true;
         } catch (\Throwable $e) {
             error_log('Erreur envoi email Postal: ' . $e->getMessage());
+            return false;
+        }
+    }
+
+    private function sendWithBrevo(string $to, string $subject, ?string $plainBody, string $htmlBody): bool
+    {
+        $apiKey = (string) ($this->config['brevo_api_key'] ?? '');
+
+        if ($apiKey === '') {
+            error_log('Brevo non configuré (BrevoApiKey)');
+            return false;
+        }
+
+        try {
+            $brevoConfig = Configuration::getDefaultConfiguration()->setApiKey('api-key', $apiKey);
+            $api = new TransactionalEmailsApi(new HttpClient(), $brevoConfig);
+
+            $email = new SendSmtpEmail();
+            $email->setSender(new SendSmtpEmailSender([
+                'name' => (string) ($this->config['mail_from_name'] ?? ''),
+                'email' => (string) ($this->config['mail_from_email'] ?? ''),
+            ]));
+            $email->setTo([new SendSmtpEmailTo(['email' => $to])]);
+            $email->setSubject($subject);
+            $email->setHtmlContent($htmlBody);
+
+            if ($plainBody !== null) {
+                $email->setTextContent($plainBody);
+            }
+
+            $api->sendTransacEmail($email);
+            return true;
+        } catch (\Throwable $e) {
+            error_log('Erreur envoi email Brevo: ' . $e->getMessage());
             return false;
         }
     }

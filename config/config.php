@@ -16,6 +16,8 @@ return [
     ],
 
     'email' => [
+        'provider' => strtolower($_SERVER['MailProvider'] ?? 'postal'),
+        'brevo_api_key' => $_SERVER['BrevoApiKey'] ?? '',
         'postal_api_url' => $_SERVER['PostalApiUrl'] ?? '',
         'postal_api_key' => $_SERVER['PostalApiKey'] ?? '',
         'mail_from_email' => $_SERVER['MailFromEmail'] ?? '',
