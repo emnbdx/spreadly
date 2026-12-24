@@ -15,6 +15,7 @@ use App\Models\CampaignUser;
 use App\Models\Love;
 use App\Models\Campaign;
 use App\Models\CampaignAdmin;
+use App\Models\EmailSend;
 use App\Services\EmailService;
 use DI\Container;
 use Slim\Factory\AppFactory;
@@ -65,6 +66,10 @@ $container->set(CampaignAdmin::class, function (Container $c) use ($config) {
     return new CampaignAdmin($c->get(PDO::class), $config['database']['prefix']);
 });
 
+$container->set(EmailSend::class, function (Container $c) use ($config) {
+    return new EmailSend($c->get(PDO::class), $config['database']['prefix']);
+});
+
 $container->set(EmailService::class, function () use ($config) {
     return new EmailService($config['email']);
 });
@@ -103,6 +108,7 @@ $container->set(AdminController::class, function (Container $c) {
         $c->get(Love::class),
         $c->get(Campaign::class),
         $c->get(CampaignAdmin::class),
+        $c->get(EmailSend::class),
         $c->get(EmailService::class),
         $c->get(Twig::class)
     );
@@ -185,7 +191,9 @@ $app->group('', function ($group) {
     $group->post('/admin/edit/{id:[0-9]+}', [AdminController::class, 'updateUser']);
     $group->post('/admin/delete/{id:[0-9]+}', [AdminController::class, 'deleteUser']);
     $group->post('/admin/import', [AdminController::class, 'importUsers']);
-    $group->post('/admin/send', [AdminController::class, 'sendEmails']);
+    $group->get('/admin/send/status', [AdminController::class, 'sendStatus']);
+    $group->post('/admin/send/start', [AdminController::class, 'sendStart']);
+    $group->post('/admin/send/next', [AdminController::class, 'sendNext']);
     $group->get('/admin/print', [AdminController::class, 'printEmail']);
 })->add(CampaignMiddleware::class)->add(function ($request, $handler) use ($container) {
     $adminMiddleware = new AdminMiddleware($container->get(CampaignAdmin::class));

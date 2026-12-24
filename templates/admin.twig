@@ -39,6 +39,50 @@
     color: var(--text-secondary);
     font-weight: 500;
 }
+
+.send-progress {
+    display: none;
+    margin-top: 1rem;
+}
+
+.send-progress.is-visible {
+    display: block;
+}
+
+.send-progress-meta {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0.5rem;
+    color: var(--text-secondary);
+    font-size: 0.9rem;
+}
+
+.send-progress-bar {
+    height: 12px;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--glass-border);
+    border-radius: 999px;
+    overflow: hidden;
+}
+
+.send-progress-bar > span {
+    display: block;
+    height: 100%;
+    width: 0;
+    background: linear-gradient(135deg, var(--accent-success) 0%, #34d399 100%);
+    transition: width 0.25s ease;
+}
+
+.send-progress.is-error .send-progress-bar > span {
+    background: linear-gradient(135deg, var(--accent-warning) 0%, #fbbf24 100%);
+}
+
+.send-progress-detail {
+    margin-top: 0.5rem;
+    color: var(--text-muted);
+    font-size: 0.85rem;
+}
 {% endblock %}
 
 {% block content %}
@@ -109,19 +153,30 @@
         <div class="d-flex justify-content-between align-items-center">
             <div>
                 <h6 class="mb-1">Envoi des messages d'amour</h6>
-                <p class="text-muted mb-0">Envoyer tous les messages collectés aux destinataires du Spreadly.</p>
+                <p class="text-muted mb-0">Envoyer tous les messages collectés aux destinataires du Spreadly. L'envoi peut être repris s'il s'interrompt.</p>
             </div>
             <div class="d-flex gap-2">
                 <a href="/admin/print" class="btn btn-info" target="_blank">
                     <i class="fas fa-eye me-2"></i>Prévisualiser
                 </a>
-                <form method="POST" action="/admin/send" class="d-inline" onsubmit="return confirm('Êtes-vous sûr de vouloir envoyer tous les messages maintenant ? Cette action ne peut pas être annulée.')">
-                    <button type="submit" class="btn btn-success">
-                        <i class="fas fa-paper-plane me-2"></i>Déclencher l'envoi
-                    </button>
-                </form>
+                <button type="button" class="btn btn-success" id="send-emails-btn">
+                    <i class="fas fa-paper-plane me-2"></i>
+                    <span id="send-emails-btn-label">Déclencher l'envoi</span>
+                </button>
             </div>
         </div>
+        <div class="send-progress" id="send-progress">
+            <div class="send-progress-meta">
+                <span id="send-progress-label">Préparation de l'envoi…</span>
+                <span id="send-progress-count">0 / 0</span>
+            </div>
+            <div class="send-progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="send-progress-bar">
+                <span id="send-progress-fill"></span>
+            </div>
+            <div class="send-progress-detail" id="send-progress-detail"></div>
+        </div>
+        <div class="alert alert-danger mt-3 mb-0 d-none" id="send-progress-error" role="alert"></div>
+        <div class="alert alert-success mt-3 mb-0 d-none" id="send-progress-success" role="alert"></div>
     </div>
 </div>
 
@@ -280,4 +335,167 @@
         </div>
     </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+    const initialProgress = {{ send_progress|json_encode|raw }};
+    const btn = document.getElementById('send-emails-btn');
+    const btnLabel = document.getElementById('send-emails-btn-label');
+    const panel = document.getElementById('send-progress');
+    const label = document.getElementById('send-progress-label');
+    const count = document.getElementById('send-progress-count');
+    const bar = document.getElementById('send-progress-bar');
+    const fill = document.getElementById('send-progress-fill');
+    const detail = document.getElementById('send-progress-detail');
+    const errorBox = document.getElementById('send-progress-error');
+    const successBox = document.getElementById('send-progress-success');
+    let running = false;
+
+    function hideAlerts() {
+        errorBox.classList.add('d-none');
+        successBox.classList.add('d-none');
+        errorBox.textContent = '';
+        successBox.textContent = '';
+    }
+
+    function showError(message) {
+        errorBox.textContent = message;
+        errorBox.classList.remove('d-none');
+    }
+
+    function showSuccess(message) {
+        successBox.textContent = message;
+        successBox.classList.remove('d-none');
+    }
+
+    function renderProgress(progress, last) {
+        const visible = progress.state !== 'idle';
+        panel.classList.toggle('is-visible', visible);
+        panel.classList.toggle('is-error', progress.failed > 0);
+        fill.style.width = progress.percent + '%';
+        bar.setAttribute('aria-valuenow', String(progress.percent));
+        count.textContent = progress.processed + ' / ' + progress.total;
+
+        if (progress.legacy_complete) {
+            label.textContent = 'Messages déjà envoyés';
+            detail.textContent = '';
+        } else if (progress.state === 'complete') {
+            label.textContent = 'Envoi terminé';
+            detail.textContent = progress.sent + ' email(s) envoyé(s).';
+        } else if (progress.state === 'complete_with_errors') {
+            label.textContent = 'Envoi terminé avec des échecs';
+            detail.textContent = progress.sent + ' envoyé(s), ' + progress.failed + ' échec(s). Vous pouvez réessayer les échecs.';
+        } else if (progress.state === 'queued') {
+            label.textContent = 'Envoi prêt à démarrer';
+            detail.textContent = progress.total + ' destinataire(s) en attente.';
+        } else if (running) {
+            label.textContent = 'Envoi en cours…';
+            detail.textContent = last
+                ? ((last.sent ? 'Envoyé à ' : 'Échec pour ') + last.name)
+                : (progress.remaining + ' restant(s).');
+        } else {
+            label.textContent = 'Envoi interrompu';
+            detail.textContent = progress.sent + ' déjà envoyé(s), ' + progress.remaining + ' restant(s). Reprenez pour continuer sans renvoyer les mails déjà partis.';
+        }
+
+        if (progress.legacy_complete || progress.state === 'complete') {
+            btn.disabled = true;
+            btnLabel.textContent = 'Envoyé';
+        } else if (progress.state === 'complete_with_errors') {
+            btn.disabled = running;
+            btnLabel.textContent = 'Réessayer les échecs';
+        } else if (progress.state === 'interrupted' || progress.state === 'queued') {
+            btn.disabled = running;
+            btnLabel.textContent = 'Reprendre l\'envoi';
+        } else {
+            btn.disabled = running;
+            btnLabel.textContent = 'Déclencher l\'envoi';
+        }
+    }
+
+    async function parseJson(response) {
+        const data = await response.json();
+        if (!response.ok || data.ok === false) {
+            const error = new Error(data.error || 'Erreur lors de l\'envoi');
+            error.progress = data.progress;
+            throw error;
+        }
+        return data;
+    }
+
+    async function post(url) {
+        const response = await fetch(url, {
+            method: 'POST',
+            headers: { 'Accept': 'application/json' },
+            credentials: 'same-origin'
+        });
+        return parseJson(response);
+    }
+
+    async function runSend() {
+        if (running) {
+            return;
+        }
+
+        const resume = ['interrupted', 'queued', 'complete_with_errors'].includes(initialProgress.state)
+            || btnLabel.textContent.indexOf('Reprendre') !== -1
+            || btnLabel.textContent.indexOf('Réessayer') !== -1;
+
+        if (!resume && !confirm('Êtes-vous sûr de vouloir envoyer tous les messages maintenant ? Les destinataires déjà servis ne recevront pas un second mail si l\'envoi est repris.')) {
+            return;
+        }
+
+        running = true;
+        hideAlerts();
+        btn.disabled = true;
+        btnLabel.textContent = 'Envoi en cours…';
+
+        try {
+            let data = await post('/admin/send/start');
+            renderProgress(data.progress);
+
+            while (true) {
+                data = await post('/admin/send/next');
+                renderProgress(data.progress, data.last);
+                if (data.done) {
+                    break;
+                }
+            }
+
+            if (data.progress.failed > 0) {
+                showError(data.progress.sent + ' email(s) envoyé(s), ' + data.progress.failed + ' échec(s).');
+            } else {
+                showSuccess(data.progress.sent + ' email(s) envoyé(s) avec succès.');
+            }
+            initialProgress.state = data.progress.state;
+        } catch (error) {
+            if (error.progress) {
+                renderProgress(error.progress);
+                initialProgress.state = error.progress.state;
+            }
+            showError(error.message + ' Vous pouvez reprendre l\'envoi : les mails déjà enregistrés ne seront pas renvoyés.');
+        } finally {
+            running = false;
+            try {
+                const statusResponse = await fetch('/admin/send/status', {
+                    headers: { 'Accept': 'application/json' },
+                    credentials: 'same-origin'
+                });
+                const statusData = await statusResponse.json();
+                if (statusData.progress) {
+                    renderProgress(statusData.progress);
+                    initialProgress.state = statusData.progress.state;
+                }
+            } catch (e) {
+                btn.disabled = false;
+            }
+        }
+    }
+
+    btn.addEventListener('click', runSend);
+    renderProgress(initialProgress);
+})();
+</script>
 {% endblock %} 

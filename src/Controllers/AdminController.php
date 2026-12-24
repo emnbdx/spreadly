@@ -7,6 +7,7 @@ use App\Models\CampaignUser;
 use App\Models\Love;
 use App\Models\Campaign;
 use App\Models\CampaignAdmin;
+use App\Models\EmailSend;
 use App\Services\EmailService;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -19,16 +20,18 @@ class AdminController
     private Love $loveModel;
     private Campaign $campaignModel;
     private CampaignAdmin $campaignAdminModel;
+    private EmailSend $emailSendModel;
     private EmailService $emailService;
     private Twig $view;
 
-    public function __construct(User $userModel, CampaignUser $campaignUserModel, Love $loveModel, Campaign $campaignModel, CampaignAdmin $campaignAdminModel, EmailService $emailService, Twig $view)
+    public function __construct(User $userModel, CampaignUser $campaignUserModel, Love $loveModel, Campaign $campaignModel, CampaignAdmin $campaignAdminModel, EmailSend $emailSendModel, EmailService $emailService, Twig $view)
     {
         $this->userModel = $userModel;
         $this->campaignUserModel = $campaignUserModel;
         $this->loveModel = $loveModel;
         $this->campaignModel = $campaignModel;
         $this->campaignAdminModel = $campaignAdminModel;
+        $this->emailSendModel = $emailSendModel;
         $this->emailService = $emailService;
         $this->view = $view;
     }
@@ -43,9 +46,17 @@ class AdminController
             $user['is_admin'] = $this->campaignAdminModel->isAdmin($user['user_id'], $_SESSION['campaign_id']);
         }
 
+        $campaign = $this->campaignModel->findById($_SESSION['campaign_id']);
+        $sendProgress = $this->emailSendModel->getProgress(
+            (int) $_SESSION['campaign_id'],
+            !empty($campaign['emails_sent_at'])
+        );
+
         $data = [
             'users' => $users,
             'current_user' => $currentUser,
+            'campaign' => $campaign,
+            'send_progress' => $sendProgress,
             'success' => $_SESSION['success'] ?? null,
             'error' => $_SESSION['error'] ?? null
         ];
@@ -308,52 +319,129 @@ class AdminController
             ->withStatus(302);
     }
 
-    public function sendEmails(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
+    public function sendStatus(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
     {
-        $campaignId = $_SESSION['campaign_id'];
-        $campaign = $this->campaignModel->findById($campaignId);
+        $campaign = $this->requireCampaign();
+        if ($campaign instanceof ResponseInterface) {
+            return $this->json($response, ['ok' => false, 'error' => 'Spreadly non trouvé'], 404);
+        }
 
-        if (!$campaign) {
-            $_SESSION['error'] = 'Spreadly non trouvé';
-            return $response
-                ->withHeader('Location', '/admin')
-                ->withStatus(302);
+        return $this->json($response, [
+            'ok' => true,
+            'progress' => $this->currentProgress($campaign),
+        ]);
+    }
+
+    public function sendStart(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
+    {
+        $campaign = $this->requireCampaign();
+        if ($campaign instanceof ResponseInterface) {
+            return $this->json($response, ['ok' => false, 'error' => 'Spreadly non trouvé'], 404);
+        }
+
+        $campaignId = (int) $campaign['id'];
+        $progress = $this->currentProgress($campaign);
+
+        if ($progress['legacy_complete'] || $progress['state'] === 'complete') {
+            return $this->json($response, [
+                'ok' => false,
+                'error' => 'Les messages de ce Spreadly ont déjà été envoyés.',
+                'progress' => $progress,
+            ], 409);
+        }
+
+        if ($progress['state'] === 'complete_with_errors') {
+            $this->emailSendModel->retryFailed($campaignId);
+        } else {
+            $this->emailSendModel->prepareQueue($campaignId);
+        }
+
+        $progress = $this->currentProgress($campaign);
+
+        if ($progress['total'] === 0) {
+            return $this->json($response, [
+                'ok' => false,
+                'error' => 'Aucun message à envoyer',
+                'progress' => $progress,
+            ], 422);
+        }
+
+        return $this->json($response, [
+            'ok' => true,
+            'progress' => $progress,
+        ]);
+    }
+
+    public function sendNext(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
+    {
+        $campaign = $this->requireCampaign();
+        if ($campaign instanceof ResponseInterface) {
+            return $this->json($response, ['ok' => false, 'error' => 'Spreadly non trouvé'], 404);
+        }
+
+        ignore_user_abort(true);
+        set_time_limit(60);
+
+        $campaignId = (int) $campaign['id'];
+        $progress = $this->currentProgress($campaign);
+
+        if ($progress['legacy_complete'] || $progress['state'] === 'complete') {
+            return $this->json($response, [
+                'ok' => true,
+                'done' => true,
+                'progress' => $progress,
+            ]);
+        }
+
+        if ($progress['total'] === 0) {
+            return $this->json($response, [
+                'ok' => false,
+                'error' => 'Aucun envoi en cours. Relancez l\'envoi.',
+                'progress' => $progress,
+            ], 409);
         }
 
         try {
-            $receivers = $this->campaignUserModel->findReceivers($campaignId);
-            $sentCount = 0;
-            $errorCount = 0;
+            $job = $this->emailSendModel->claimNext($campaignId);
 
-            foreach ($receivers as $receiver) {
-                $loves = $this->loveModel->findByReceiver($receiver['user_id'], $campaignId);
-
-                if (empty($loves)) {
-                    continue;
-                }
-
-                $emailService = new \App\Services\EmailService($this->getEmailConfig($campaign));
-
-                if ($emailService->sendLoveMessages($receiver, $loves, $campaign['theme'])) {
-                    $sentCount++;
-                } else {
-                    $errorCount++;
-                }
+            if ($job === null) {
+                $progress = $this->finalizeIfDone($campaign);
+                return $this->json($response, [
+                    'ok' => true,
+                    'done' => $progress['remaining'] === 0,
+                    'progress' => $progress,
+                ]);
             }
 
-            if ($sentCount > 0) {
-                $this->campaignModel->markEmailsSent($campaignId);
-                $_SESSION['success'] = "$sentCount email(s) envoyé(s) avec succès" . ($errorCount > 0 ? " ($errorCount erreur(s))" : "");
+            $loves = $this->loveModel->findByReceiver((int) $job['user_id'], $campaignId);
+            $emailService = new EmailService($this->getEmailConfig($campaign));
+            $sent = !empty($loves) && $emailService->sendLoveMessages($job, $loves, $campaign['theme']);
+
+            if ($sent) {
+                $this->emailSendModel->markSent((int) $job['id']);
             } else {
-                $_SESSION['error'] = $errorCount > 0 ? "Échec de l'envoi des emails" : "Aucun message à envoyer";
+                $this->emailSendModel->markFailed((int) $job['id'], 'Échec de l\'envoi de l\'email');
             }
-        } catch (\Exception $e) {
-            $_SESSION['error'] = 'Erreur lors de l\'envoi : ' . $e->getMessage();
-        }
 
-        return $response
-            ->withHeader('Location', '/admin')
-            ->withStatus(302);
+            $progress = $this->finalizeIfDone($campaign);
+
+            return $this->json($response, [
+                'ok' => true,
+                'done' => $progress['remaining'] === 0,
+                'last' => [
+                    'name' => $job['name'],
+                    'sent' => $sent,
+                ],
+                'progress' => $progress,
+            ]);
+        } catch (\Throwable $e) {
+            error_log('Erreur envoi email campagne: ' . $e->getMessage());
+            return $this->json($response, [
+                'ok' => false,
+                'error' => 'Erreur lors de l\'envoi',
+                'progress' => $this->currentProgress($campaign),
+            ], 500);
+        }
     }
 
     public function printEmail(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
@@ -440,5 +528,48 @@ class AdminController
         $emailConfig['mail_subject'] = $campaign['mail_subject'] ?: $emailConfig['mail_subject'];
 
         return $emailConfig;
+    }
+
+    private function requireCampaign(): array|ResponseInterface
+    {
+        $campaign = $this->campaignModel->findById($_SESSION['campaign_id']);
+        if (!$campaign) {
+            $response = new \Slim\Psr7\Response();
+            return $response
+                ->withHeader('Location', '/admin')
+                ->withStatus(302);
+        }
+
+        return $campaign;
+    }
+
+    private function currentProgress(array $campaign): array
+    {
+        return $this->emailSendModel->getProgress(
+            (int) $campaign['id'],
+            !empty($campaign['emails_sent_at'])
+        );
+    }
+
+    private function finalizeIfDone(array $campaign): array
+    {
+        $progress = $this->currentProgress($campaign);
+
+        if ($progress['remaining'] === 0 && $progress['sent'] > 0 && empty($campaign['emails_sent_at'])) {
+            $this->campaignModel->markEmailsSent((int) $campaign['id']);
+            $campaign['emails_sent_at'] = date('Y-m-d H:i:s');
+            $progress = $this->currentProgress($campaign);
+        }
+
+        return $progress;
+    }
+
+    private function json(ResponseInterface $response, array $payload, int $status = 200): ResponseInterface
+    {
+        $response->getBody()->write(json_encode($payload, JSON_UNESCAPED_UNICODE));
+
+        return $response
+            ->withHeader('Content-Type', 'application/json; charset=utf-8')
+            ->withStatus($status);
     }
 }
