@@ -2,12 +2,10 @@
 
 namespace App\Services;
 
-use Brevo\Client\Api\TransactionalEmailsApi;
-use Brevo\Client\Configuration;
-use Brevo\Client\Model\SendSmtpEmail;
-use Brevo\Client\Model\SendSmtpEmailSender;
-use Brevo\Client\Model\SendSmtpEmailTo;
-use GuzzleHttp\Client as HttpClient;
+use Brevo\Brevo;
+use Brevo\TransactionalEmails\Requests\SendTransacEmailRequest;
+use Brevo\TransactionalEmails\Types\SendTransacEmailRequestSender;
+use Brevo\TransactionalEmails\Types\SendTransacEmailRequestToItem;
 use Postal\Client;
 use Postal\Send\Message;
 
@@ -102,23 +100,23 @@ class EmailService
         }
 
         try {
-            $brevoConfig = Configuration::getDefaultConfiguration()->setApiKey('api-key', $apiKey);
-            $api = new TransactionalEmailsApi(new HttpClient(), $brevoConfig);
+            $brevo = new Brevo(apiKey: $apiKey);
 
-            $email = new SendSmtpEmail();
-            $email->setSender(new SendSmtpEmailSender([
-                'name' => (string) ($this->config['mail_from_name'] ?? ''),
-                'email' => (string) ($this->config['mail_from_email'] ?? ''),
-            ]));
-            $email->setTo([new SendSmtpEmailTo(['email' => $to])]);
-            $email->setSubject($subject);
-            $email->setHtmlContent($htmlBody);
+            $payload = [
+                'sender' => new SendTransacEmailRequestSender([
+                    'name' => (string) ($this->config['mail_from_name'] ?? ''),
+                    'email' => (string) ($this->config['mail_from_email'] ?? ''),
+                ]),
+                'to' => [new SendTransacEmailRequestToItem(['email' => $to])],
+                'subject' => $subject,
+                'htmlContent' => $htmlBody,
+            ];
 
             if ($plainBody !== null) {
-                $email->setTextContent($plainBody);
+                $payload['textContent'] = $plainBody;
             }
 
-            $api->sendTransacEmail($email);
+            $brevo->transactionalEmails->sendTransacEmail(new SendTransacEmailRequest($payload));
             return true;
         } catch (\Throwable $e) {
             error_log('Erreur envoi email Brevo: ' . $e->getMessage());
