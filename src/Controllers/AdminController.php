@@ -342,6 +342,7 @@ class AdminController
             }
 
             if ($sentCount > 0) {
+                $this->campaignModel->markEmailsSent($campaignId);
                 $_SESSION['success'] = "$sentCount email(s) envoyé(s) avec succès" . ($errorCount > 0 ? " ($errorCount erreur(s))" : "");
             } else {
                 $_SESSION['error'] = $errorCount > 0 ? "Échec de l'envoi des emails" : "Aucun message à envoyer";

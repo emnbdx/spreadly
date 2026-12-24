@@ -34,9 +34,35 @@ class CampaignController
     {
         // Récupérer toutes les Spreadly de l'utilisateur connecté
         $userCampaigns = $this->campaignUserModel->findByEmail($_SESSION['user_email']);
+        $now = new \DateTime('NOW');
+        $ongoing = [];
+        $past = [];
+
+        foreach ($userCampaigns as $campaign) {
+            $campaignId = (int) $campaign['campaign_id'];
+            $userId = (int) $campaign['user_id'];
+            $endDate = new \DateTime($campaign['end_date']);
+            $emailsSent = !empty($campaign['emails_sent_at']);
+
+            $campaign['is_admin'] = $this->campaignAdminModel->isAdmin($userId, $campaignId);
+            $campaign['is_ended'] = $endDate < $now;
+            $campaign['emails_sent'] = $emailsSent;
+            $campaign['messages_written'] = $this->loveModel->countBySender($userId, $campaignId);
+            $campaign['messages_received'] = $emailsSent
+                ? $this->loveModel->countByReceiver($userId, $campaignId)
+                : null;
+
+            if ($campaign['is_ended']) {
+                $past[] = $campaign;
+            } else {
+                $ongoing[] = $campaign;
+            }
+        }
 
         $data = [
             'campaigns' => $userCampaigns,
+            'ongoing_campaigns' => $ongoing,
+            'past_campaigns' => $past,
             'current_campaign_id' => $_SESSION['campaign_id'] ?? null,
             'success' => $_SESSION['success'] ?? null,
             'error' => $_SESSION['error'] ?? null

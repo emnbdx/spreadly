@@ -1,0 +1,56 @@
+<div class="table-wrap table-responsive">
+    <table class="table mb-0">
+        <thead>
+            <tr>
+                <th>Spreadly</th>
+                <th>Période</th>
+                <th>Messages rédigés</th>
+                <th>Messages reçus</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for campaign in rows %}
+                <tr>
+                    <td>
+                        <div class="campaign-name">{{ campaign.campaign_name }}</div>
+                        <small class="campaign-meta">{{ campaign.campaign_slug }}</small>
+                        {% if campaign.campaign_id == current_campaign_id %}
+                            <span class="badge bg-primary ms-1">Actuel</span>
+                        {% endif %}
+                    </td>
+                    <td>
+                        <small class="campaign-meta">
+                            {{ campaign.start_date|date('d/m/Y') }}
+                            →
+                            {{ campaign.end_date|date('d/m/Y') }}
+                        </small>
+                    </td>
+                    <td>{{ campaign.messages_written }}</td>
+                    <td>
+                        {% if campaign.emails_sent %}
+                            {{ campaign.messages_received }}
+                        {% else %}
+                            <span class="stat-pending">Après l'envoi</span>
+                        {% endif %}
+                    </td>
+                    <td>
+                        <div class="row-actions">
+                            {% if campaign.campaign_id == current_campaign_id %}
+                                <a href="/home" class="btn btn-primary btn-sm">Ouvrir</a>
+                            {% else %}
+                                <a href="/campaigns/switch/{{ campaign.campaign_id }}" class="btn btn-outline-light btn-sm">Ouvrir</a>
+                            {% endif %}
+                            {% if campaign.is_admin %}
+                                <a href="/campaigns/edit/{{ campaign.campaign_id }}" class="btn btn-outline-light btn-sm">Modifier</a>
+                                <form method="POST" action="/campaigns/delete/{{ campaign.campaign_id }}" onsubmit="return confirm('Supprimer ce Spreadly ? Cette action est irréversible.')">
+                                    <button type="submit" class="btn btn-outline-light btn-sm">Supprimer</button>
+                                </form>
+                            {% endif %}
+                        </div>
+                    </td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>

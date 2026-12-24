@@ -144,6 +144,26 @@ class Love
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
 
+    public function countBySender(int $senderId, int $campaignId): int
+    {
+        $stmt = $this->db->prepare("
+            SELECT COUNT(*) FROM {$this->tablePrefix}love
+            WHERE id_sender = ? AND campaign_id = ?
+        ");
+        $stmt->execute([$senderId, $campaignId]);
+        return (int) $stmt->fetchColumn();
+    }
+
+    public function countByReceiver(int $receiverId, int $campaignId): int
+    {
+        $stmt = $this->db->prepare("
+            SELECT COUNT(*) FROM {$this->tablePrefix}love
+            WHERE id_receiver = ? AND campaign_id = ?
+        ");
+        $stmt->execute([$receiverId, $campaignId]);
+        return (int) $stmt->fetchColumn();
+    }
+
     public function getTotalMessagesByCampaign(int $campaignId): int
     {
         $stmt = $this->db->prepare("

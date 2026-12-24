@@ -191,4 +191,26 @@ class Campaign
 
         return $stmt->execute([$endDate, $campaignId]);
     }
+
+    public function markEmailsSent(int $campaignId): bool
+    {
+        $stmt = $this->db->prepare("
+            UPDATE {$this->tablePrefix}campaign
+            SET emails_sent_at = NOW()
+            WHERE id = ?
+        ");
+
+        return $stmt->execute([$campaignId]);
+    }
+
+    public function hasEmailsBeenSent(int $campaignId): bool
+    {
+        $stmt = $this->db->prepare("
+            SELECT emails_sent_at FROM {$this->tablePrefix}campaign WHERE id = ?
+        ");
+        $stmt->execute([$campaignId]);
+        $result = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        return !empty($result['emails_sent_at']);
+    }
 }

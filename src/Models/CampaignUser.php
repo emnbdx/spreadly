@@ -113,12 +113,13 @@ class CampaignUser
     public function findByEmail(string $email): array
     {
         $stmt = $this->db->prepare("
-            SELECT cu.*, u.name, u.email, c.name as campaign_name, c.slug as campaign_slug, c.start_date, c.end_date
+            SELECT cu.*, u.name, u.email, c.name as campaign_name, c.slug as campaign_slug,
+                   c.start_date, c.end_date, c.theme, c.is_active, c.emails_sent_at
             FROM {$this->tablePrefix}campaign_user cu
             JOIN {$this->tablePrefix}user u ON cu.user_id = u.id
             JOIN {$this->tablePrefix}campaign c ON cu.campaign_id = c.id
             WHERE u.email = ?
-            ORDER BY c.name
+            ORDER BY c.end_date DESC
         ");
         $stmt->execute([$email]);
         return $stmt->fetchAll(PDO::FETCH_ASSOC);

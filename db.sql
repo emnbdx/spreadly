@@ -17,6 +17,7 @@ CREATE TABLE spreadly_campaign (
     theme VARCHAR(50) DEFAULT 'christmas',
     mail_subject VARCHAR(255) DEFAULT 'Your love messages',
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    emails_sent_at DATETIME NULL DEFAULT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     INDEX idx_slug (slug),
